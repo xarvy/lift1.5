@@ -987,6 +987,31 @@ function renderCal(){
 }
 
 // ─── AI FOOD LOGGING ──────────────────────────────────────────────────────
+function callOR(model,systemPrompt,meal,key){
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open('POST','https://openrouter.ai/api/v1/chat/completions',true);
+    xhr.setRequestHeader('Content-Type','application/json');
+    xhr.setRequestHeader('Authorization','Bearer '+key);
+    xhr.setRequestHeader('HTTP-Referer','https://xarvy.github.io');
+    xhr.setRequestHeader('X-Title','Lift');
+    xhr.timeout=25000;
+    xhr.onload=function(){
+      console.log('OR ['+model+'] status:',xhr.status,'response:',xhr.responseText.substring(0,250));
+      try{resolve(JSON.parse(xhr.responseText));}
+      catch(e){reject(new Error('Parse error '+xhr.status+': '+xhr.responseText.substring(0,80)));}
+    };
+    xhr.onerror=function(){reject(new Error('Network error'));};
+    xhr.ontimeout=function(){reject(new Error('Timeout'));};
+    xhr.send(JSON.stringify({
+      model:model,
+      messages:[{role:'system',content:systemPrompt},{role:'user',content:'Analyze meal: '+meal}],
+      temperature:0,
+      max_tokens:500
+    }));
+  });
+}
+
 async function logFood(){
   const input=document.getElementById('foodInput');
   const meal=input.value.trim();
@@ -997,38 +1022,24 @@ async function logFood(){
   btnText.innerHTML='<div class="spinner"></div> Analyzing...';
 
   try{
-    const systemPrompt='You are a nutrition expert. When given a meal description, respond with ONLY a valid JSON object, no markdown, no explanation. Format: {"meal":"name","totalKcal":500,"protein":30,"carbs":50,"fat":15,"items":[{"name":"item","kcal":200}]}. All numbers must be integers. Accurately estimate Arabic/Saudi foods like kabsa ~650kcal, shawarma ~550kcal, mandi ~700kcal.';
+    const systemPrompt='You are a nutrition expert. Respond with ONLY raw JSON, no markdown, no backticks, no explanation. Example output: {"meal":"chicken rice","totalKcal":650,"protein":45,"carbs":70,"fat":18,"items":[{"name":"chicken","kcal":300},{"name":"rice","kcal":350}]}. All numbers are integers.';
     const url='https://openrouter.ai/api/v1/chat/completions';
-    const payload={
-      model:'meta-llama/llama-3.3-70b-instruct:free',
-      messages:[
-        {role:'system',content:systemPrompt},
-        {role:'user',content:'Analyze this meal: '+meal}
-      ],
-      temperature:0,
-      max_tokens:600
-    };
-    const data=await new Promise((resolve,reject)=>{
-      const xhr=new XMLHttpRequest();
-      xhr.open('POST',url,true);
-      xhr.setRequestHeader('Content-Type','application/json');
-      xhr.setRequestHeader('Authorization','Bearer '+OR_KEY);
-      xhr.setRequestHeader('HTTP-Referer','https://github.io');
-      xhr.setRequestHeader('X-Title','Lift Cal Tracker');
-      xhr.timeout=25000;
-      xhr.onload=function(){
-        console.log('OR status:',xhr.status,'raw:',xhr.responseText.substring(0,200));
-        try{resolve(JSON.parse(xhr.responseText));}
-        catch(e){reject(new Error('Bad response ('+xhr.status+'): '+xhr.responseText.substring(0,100)));}
-      };
-      xhr.onerror=function(){reject(new Error('Network error — check connection'));};
-      xhr.ontimeout=function(){reject(new Error('Timed out — try again'));};
-      xhr.send(JSON.stringify(payload));
-    });
-    if(data.error)throw new Error(data.error.message||JSON.stringify(data.error));
-    if(!data.choices||!data.choices[0])throw new Error('No response from AI');
+    const models=['qwen/qwen3-8b:free','meta-llama/llama-3.3-70b-instruct:free','openrouter/auto'];
+    let data=null;
+    let lastErr='';
+    for(const model of models){
+      try{
+        data=await callOR(model,systemPrompt,meal,OR_KEY);
+        if(!data.error)break;
+        lastErr=data.error.message||JSON.stringify(data.error);
+        data=null;
+      }catch(e){lastErr=e.message;data=null;}
+    }
+    if(!data)throw new Error(lastErr||'All models failed');
+
+    if(!data.choices||!data.choices[0])throw new Error('No choices in response');
     const raw=data.choices[0].message.content.trim();
-    console.log('OR text:',raw);
+    console.log('OR response:',raw.substring(0,200));
     let parsed;
     try{parsed=JSON.parse(raw);}
     catch(e){
